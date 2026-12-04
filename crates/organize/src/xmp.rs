@@ -95,6 +95,141 @@ pub(crate) fn remove_custom_properties(doc: &mut Document, keys: &[&str]) -> Res
     edit_packet(doc, |xmp| if binds_prefix_elsewhere(xmp, "pdfx", PDFX) { None } else { remove_all(xmp, &names) })
 }
 
+/// The PDF/UA identification schema (ISO 14289-1 §5).
+const PDFUA_ID: &str = "http://www.aiim.org/pdfua/ns/id/";
+
+/// The PDF/A extension schema entry describing `pdfuaid:part`, which a PDF/A-1 to -3 packet needs
+/// before it may hold the property (ISO 19005-2 §6.6.2.3). It declares the namespaces it uses
+/// itself, so it can go into an existing `rdf:Bag` whatever the description around it declares.
+const PDFUA_EXTENSION_ITEM: &str = concat!(
+    r#"<rdf:li rdf:parseType="Resource" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">"#,
+    r#"<pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema><pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI><pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>"#,
+    r#"<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType="Resource">"#,
+    r#"<pdfaProperty:name>part</pdfaProperty:name><pdfaProperty:valueType>Integer</pdfaProperty:valueType><pdfaProperty:category>internal</pdfaProperty:category><pdfaProperty:description>The part of ISO 14289 the file conforms to</pdfaProperty:description>"#,
+    r#"</rdf:li></rdf:Seq></pdfaSchema:property></rdf:li>"#,
+);
+const PDFA_EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
+
+/// Identify the document as PDF/UA part `part` in the catalog's XMP packet (`pdfuaid:part`), with
+/// `title` as its `dc:title` when it has none; what was done, in English. The packet is edited in
+/// place, as [`sync_info`] edits it, and a file without one gets a new packet holding just these.
+///
+/// A packet that declares PDF/A-1 to -3 also gets the extension schema describing `pdfuaid`
+/// unless it has one, so the identification doesn't end its PDF/A conformance.
+///
+/// Callers check that the packet doesn't already declare a part, under whatever prefix: a
+/// `pdfuaid:part` written as such is changed where it stands, but one written with another
+/// prefix isn't seen here. Refused, changing nothing, when the catalog's metadata can't be read
+/// or edited safely, or the packet binds `pdfuaid` or `pdfaExtension` to another namespace.
+pub(crate) fn identify_pdfua(doc: &mut Document, part: u8, title: Option<&str>) -> Result<Vec<String>, OrganizeError> {
+    let refused = |why: &str| Err(OrganizeError::Invalid(format!("the XMP metadata {why}, so the PDF/UA identification wasn't added")));
+    let Some(root) = doc.root() else { return Err(OrganizeError::NoPageTree) };
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    let catalog = doc.get(root).as_dict().cloned().unwrap_or_default();
+    let Some(entry) = catalog.get(b"Metadata") else {
+        let mut props = String::new();
+        if let Some(t) = title {
+            props.push_str(&format!("   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n", esc(t)));
+        }
+        let packet = format!(
+            "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
+ <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+  <rdf:Description rdf:about=\"\"\n\
+    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\
+    xmlns:pdfuaid=\"{PDFUA_ID}\">\n\
+   <pdfuaid:part>{part}</pdfuaid:part>\n\
+{props}  </rdf:Description>\n\
+ </rdf:RDF>\n\
+</x:xmpmeta>\n\
+<?xpacket end=\"w\"?>"
+        );
+        let mut md = pdfcraft_cos::Dict::new();
+        md.set(b"Type".to_vec(), Object::name("Metadata"));
+        md.set(b"Subtype".to_vec(), Object::name("XML"));
+        // Uncompressed, so other tools can find it.
+        let m = doc.add(Object::Stream(Stream::from_raw(md, packet.into_bytes())));
+        doc.update_dict(root, |c| c.set(b"Metadata".to_vec(), Object::Ref(m)))?;
+        return Ok(vec![format!("Added XMP metadata identifying the file as PDF/UA-{part}")]);
+    };
+    let Some(r) = entry.as_ref() else { return refused("isn't a stream of its own") };
+    let Object::Stream(stream) = &*doc.get(r) else { return refused("isn't a stream") };
+    let Ok(bytes) = stream.decoded_within(MAX_XMP) else { return refused("can't be decoded") };
+    let Ok(mut xmp) = String::from_utf8(bytes) else { return refused("isn't UTF-8") };
+    if binds_prefix_elsewhere(&xmp, "pdfuaid", PDFUA_ID) || binds_prefix_elsewhere(&xmp, "pdfaExtension", PDFA_EXTENSION) {
+        return refused("uses its prefixes for other namespaces");
+    }
+    let mut done = Vec::new();
+    if let Some(t) = title
+        && get_property(&xmp, "dc:title", Shape::LangAlt).is_none()
+        && let Some(next) = set_property(&xmp, "dc:title", DC, Shape::LangAlt, t)
+    {
+        xmp = next;
+        done.push("Gave the XMP metadata the document's title".to_owned());
+    }
+    let wanted = part.to_string();
+    if get_property(&xmp, "pdfuaid:part", Shape::Text).as_deref() != Some(wanted.as_str()) {
+        let Some(next) = set_property(&xmp, "pdfuaid:part", PDFUA_ID, Shape::Text, &wanted) else { return refused("has no rdf:RDF") };
+        xmp = next;
+        done.push(format!("Identified the file as PDF/UA-{part} in its XMP metadata"));
+    }
+    let pdfa_part = get_property(&xmp, "pdfaid:part", Shape::Text);
+    if matches!(pdfa_part.as_deref().map(str::trim), Some("1" | "2" | "3")) && !describes_pdfuaid(&xmp) {
+        let Some(next) = add_pdfuaid_extension(&xmp) else { return refused("has an extension schema list that can't be added to") };
+        xmp = next;
+        done.push("Described the PDF/UA identification schema for PDF/A".to_owned());
+    }
+    if done.is_empty() {
+        return Ok(done);
+    }
+    // Written unfiltered, as PDF/A asks of metadata streams, so other tools can read it.
+    let mut dict = stream.dict.clone();
+    for k in [&b"Filter"[..], b"DecodeParms", b"DL", b"Length"] {
+        dict.remove(k);
+    }
+    doc.set(r, Object::Stream(Stream::from_raw(dict, xmp.into_bytes())));
+    Ok(done)
+}
+
+/// Whether `xmp` has a PDF/A extension schema for the PDF/UA identification namespace.
+fn describes_pdfuaid(xmp: &str) -> bool {
+    let mut rest = xmp;
+    while let Some(at) = rest.find("namespaceURI>") {
+        rest = rest.get(at + "namespaceURI>".len()..).unwrap_or_default();
+        if rest.trim_start().starts_with(PDFUA_ID) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `xmp` with [`PDFUA_EXTENSION_ITEM`] in its extension schema list, which is added when it has
+/// none; `None` when the list it has can't be found whole.
+fn add_pdfuaid_extension(xmp: &str) -> Option<String> {
+    if let Some((start, end)) = element_span(xmp, "pdfaExtension:schemas") {
+        let element = xmp.get(start..end)?;
+        // A self-closed or empty list has no Bag to add to.
+        let at = start + element.rfind("</rdf:Bag>")?;
+        let mut out = String::with_capacity(xmp.len() + PDFUA_EXTENSION_ITEM.len());
+        out.push_str(xmp.get(..at)?);
+        out.push_str(PDFUA_EXTENSION_ITEM);
+        out.push_str(xmp.get(at..)?);
+        return Some(out);
+    }
+    if has_property(xmp, "pdfaExtension:schemas") {
+        return None;
+    }
+    let at = xmp.rfind("</rdf:RDF>")?;
+    let about = attribute_span(xmp, "rdf:about").and_then(|(_, s, e, _)| xmp.get(s..e)).unwrap_or_default().replace('"', "&quot;");
+    let mut out = String::with_capacity(xmp.len() + PDFUA_EXTENSION_ITEM.len() + 256);
+    out.push_str(xmp.get(..at)?);
+    out.push_str(&format!(
+        "<rdf:Description rdf:about=\"{about}\" xmlns:pdfaExtension=\"{PDFA_EXTENSION}\"><pdfaExtension:schemas><rdf:Bag>{PDFUA_EXTENSION_ITEM}</rdf:Bag></pdfaExtension:schemas></rdf:Description>\n"
+    ));
+    out.push_str(xmp.get(at..)?);
+    Some(out)
+}
+
 /// Whether `xmp` has the property `name`, as an element or an attribute, whatever its value.
 fn has_property(xmp: &str, name: &str) -> bool {
     element_span(xmp, name).is_some() || attribute_span(xmp, name).is_some()

@@ -300,6 +300,90 @@ fn pdfa_dialog_shows_a_declared_pdfua() {
     }
 }
 
+/// Standards ▸ PDF/UA: Verify says what an untagged document needs; once tagged, Save as PDF/UA
+/// with a title and language fixes the rest in one undoable step.
+#[test]
+fn pdfua_dialog_verifies_and_saves_as_pdfua() {
+    let doc = Session::new().create_from_text("t", "Read me aloud").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("aloud.pdf", None, doc.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.state_mut().execute("standards.pdfua"));
+    h.run_steps(2);
+    h.get_by_label("Declared conformance: none");
+    h.get_by_label("Verify").click();
+    h.run_steps(3);
+    h.get_by_label("The metadata doesn't identify the file as PDF/UA-1");
+    h.get_by_label("The document has no tags (structure tree)");
+    assert!(h.query_by_label_contains("Still to check by hand:").is_some(), "what only a person can judge is listed");
+
+    assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AutoTagText));
+    h.state_mut().pdfua.title = "Read me aloud".into();
+    h.state_mut().pdfua.language = "en-US".into();
+    // The dialog grew with the issue list and re-centres over a few frames: click where it settles.
+    still(&mut h, "Save as PDF/UA");
+    h.get_by_label("Save as PDF/UA").click();
+    h.run_steps(3);
+    h.get_by_label("Declared conformance: PDF/UA-1");
+    let result = h.state().pdfua.result.clone().unwrap();
+    assert!(result.passed(), "{:#?}", result.issues);
+    h.get_by_label("PdfCraft's checks found no problems for PDF/UA-1. This is not a validator result.");
+    let id = h.state().active_ids().unwrap().1;
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Save as PDF/UA-1"));
+}
+
+/// Run frames until the node labelled `label` stops moving (a resized modal re-centres over a few
+/// frames, and a click aimed at the old place would miss).
+fn still(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    let mut last = h.get_by_label(label).rect();
+    for _ in 0..30 {
+        h.run_steps(1);
+        let now = h.get_by_label(label).rect();
+        if now == last {
+            return;
+        }
+        last = now;
+    }
+    panic!("{label} kept moving");
+}
+
+/// Writes screenshots of Standards ▸ PDF/UA before and after Save as PDF/UA when PDFCRAFT_SHOT is
+/// set (for review): `<PDFCRAFT_SHOT>-before.png` and `<PDFCRAFT_SHOT>-after.png`.
+#[test]
+fn pdfua_dialog_screenshots() {
+    let Ok(out) = std::env::var("PDFCRAFT_SHOT") else { return };
+    let _gpu = crate::gpu();
+    let doc = Session::new().create_from_text("t", "Quarterly report\n\nSales rose in every region this quarter.").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("report.pdf", None, doc.clone()).unwrap();
+        app
+    });
+    let settle = |h: &mut Harness<'_, PdfCraftApp>| {
+        for _ in 0..20 {
+            h.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    settle(&mut h);
+    assert!(h.state_mut().execute("standards.pdfua"));
+    h.run_steps(2);
+    h.get_by_label("Verify").click();
+    settle(&mut h);
+    h.render().unwrap().save(format!("{out}-before.png")).unwrap();
+    assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AutoTagText));
+    h.state_mut().pdfua.title = "Quarterly report".into();
+    h.state_mut().pdfua.language = "en-US".into();
+    h.get_by_label("Save as PDF/UA").click();
+    settle(&mut h);
+    h.render().unwrap().save(format!("{out}-after.png")).unwrap();
+}
+
 #[test]
 fn export_to_word_html_and_rtf() {
     let doc = Session::new().create_from_text("t", "Exported words").unwrap().to_vec();

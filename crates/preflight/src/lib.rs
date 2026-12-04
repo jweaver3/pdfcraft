@@ -230,6 +230,12 @@ pub struct Declared {
     /// `pdfaid:part` and `pdfaid:conformance`, e.g. (2, "B").
     pub pdfa: Option<(u8, String)>,
     pub pdfua: Option<u8>,
+    /// Whether the catalog has an XMP metadata stream that can be read: its text declares the RDF
+    /// namespace, as every XMP packet does. A stream that decodes to something else (a damaged
+    /// filter's leftovers) isn't metadata a title or identification could be read from.
+    pub metadata: bool,
+    /// The metadata's `dc:title` (its `x-default` item, else the first), when not empty.
+    pub title: Option<String>,
     /// Output intents' condition identifiers: every intent the document lists (each object
     /// once), each identifier cut to [`MAX_IDENTIFIER_BYTES`].
     pub output_intents: Vec<String>,
@@ -268,6 +274,23 @@ fn metadata(doc: &Document) -> Option<String> {
     }
 }
 
+/// Whether the header the next save of `doc` writes says `%PDF-1.0` to `%PDF-1.7`, the versions
+/// PDF/UA-1 (ISO 14289-1 §6.1) and PDF/A-2 and -3 allow. Only the version is read: the binary
+/// comment PDF/A also asks for is [`verify`]'s.
+pub fn header_version_allowed(doc: &Document) -> bool {
+    !header::check(doc).version
+}
+
+/// Make the next save of `doc` write a `%PDF-1.n` header when [`header_version_allowed`] says it
+/// wouldn't: a full save, at version 1.7 when the version kept isn't 1.0 to 1.7. Whether it
+/// changed anything.
+pub fn allow_header_version(doc: &mut Document) -> bool {
+    if header_version_allowed(doc) {
+        return false;
+    }
+    header::rewrite(doc).is_some()
+}
+
 /// What the document declares about its standards.
 pub fn declared(doc: &Document) -> Declared {
     let mut d = Declared::default();
@@ -276,6 +299,8 @@ pub fn declared(doc: &Document) -> Declared {
         let conf = xmp::identifier(&x, xmp::PDFA_ID, "conformance").unwrap_or_default();
         d.pdfa = part.map(|p| (p, conf.to_uppercase()));
         d.pdfua = xmp::identifier(&x, xmp::PDFUA_ID, "part").and_then(|p| p.parse().ok());
+        d.title = xmp::title(&x);
+        d.metadata = x.contains(xmp::RDF);
     }
     let cat = catalog(doc);
     let list = cat.get(b"OutputIntents").map(|o| doc.resolve(o));

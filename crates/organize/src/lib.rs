@@ -779,6 +779,16 @@ pub fn remove_standard_id(doc: &mut Document, standard: Standard) -> Result<(), 
     Ok(())
 }
 
+/// Identify the document as meeting PDF/UA part `part` in its XMP metadata (`pdfuaid:part`), with
+/// `title`, when given, as its title there too if it has none; what was done, in English. The
+/// packet is edited in place, keeping everything else in it, and a file without XMP gets a packet
+/// of its own. A PDF/A-1 to -3 packet also gets the extension schema that describes `pdfuaid`, so
+/// it stays valid PDF/A metadata. Refused, changing nothing, when the metadata can't be edited
+/// safely. The caller checks the packet doesn't already declare a part under another prefix.
+pub fn identify_pdfua(doc: &mut Document, part: u8, title: Option<&str>) -> Result<Vec<String>, OrganizeError> {
+    xmp::identify_pdfua(doc, part, title)
+}
+
 #[cfg(test)]
 thread_local! {
     /// Steps taken on this thread by loops whose cost follows the input's shape, so a test can

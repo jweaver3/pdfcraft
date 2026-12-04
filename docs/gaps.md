@@ -47,7 +47,7 @@ update the numbers.
 | 6 | Open-issue backlog of wrong results in shipped features | stability | 45–80 | this file |
 | 7 | OCR reads only unaccented Latin | feature | 40–75 | [file-format-parity.md](file-format-parity.md) |
 | 8 | Office export weak, Office import basic | file format | 55–100 | [file-format-parity.md](file-format-parity.md) |
-| 9 | No Preflight; PDF/A partial; PDF/X and PDF/UA absent | standards | 65–115 | [pdf-spec-parity.md](pdf-spec-parity.md) |
+| 9 | No Preflight; PDF/A and PDF/UA partial; PDF/X absent | standards | 65–115 | [pdf-spec-parity.md](pdf-spec-parity.md) |
 | 10 | Signatures: no PKCS #11, timestamp servers or online revocation | feature, hardware | 40–70 | [pdf-spec-parity.md](pdf-spec-parity.md) |
 | 11 | Accessibility: checker only, no tagging tools | feature | 40–70 | [target-app-parity.md](target-app-parity.md) |
 | 12 | No measured fidelity harness against Acrobat | quality | (in 2) | [target-app-parity.md](target-app-parity.md) |
@@ -215,13 +215,16 @@ update the numbers.
   on a worker, a Create ▸ From Office command; 5–10 h) and a Word export that keeps layout (20–35 h).
 - **Estimate:** 55–100 h. **Doc:** [file-format-parity.md](file-format-parity.md).
 
-### 9. No Preflight; PDF/A partial; PDF/X and PDF/UA absent
+### 9. No Preflight; PDF/A and PDF/UA partial; PDF/X absent
 
 - **Missing:** Preflight (profiles, single checks and fixups, results tree, reports, droplets);
-  PDF/A-1, PDF/A-4 and conformance levels a/u; PDF/X verify and convert; PDF/UA-1/2 verify; PDF/E,
+  PDF/A-1, PDF/A-4 and conformance levels a/u; PDF/X verify and convert; PDF/UA-2 and the rest of PDF/UA-1
+  (embedded fonts, reference XObjects, role maps, table header scope); PDF/E,
   PDF/VT; output-intent choice; transparency flattening.
 - **Evidence:** 12 Preflight features and 9 standards features planned; `optimize.pdfa-validate`,
-  `optimize.pdfa-convert` partial (2b/3b structural rules; CMYK documents get no output intent).
+  `optimize.pdfa-convert` partial (2b/3b structural rules; CMYK documents get no output intent);
+  `optimize.pdfua-validate`, `optimize.pdfua-convert` partial (PDF/UA-1 identification, catalog and
+  the Accessibility Checker's required rules; Save as PDF/UA fixes what needs no judgement).
   Acrobat ships hundreds of built-in Preflight profiles.
 - **Impact:** blocks print shops, archives and accessibility compliance work.
 - **Estimate:** 65–115 h. **Doc:** [pdf-spec-parity.md](pdf-spec-parity.md).

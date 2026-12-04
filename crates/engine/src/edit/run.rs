@@ -109,6 +109,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
             }
         }
         Edit::SetInfo { .. }
+        | Edit::ConvertPdfUa { .. }
         | Edit::AddHeaderFooter { .. }
         | Edit::AddPrinterMarks { .. }
         | Edit::AddWatermark { .. }
@@ -379,6 +380,41 @@ impl EditCtx {
         );
         pdfcraft_annot::Meta { date: self.date.clone(), id }
     }
+}
+
+/// Standards ▸ Save as PDF/UA: the title (given, or the one the document information has) in the
+/// document information and the XMP metadata, the PDF/UA-1 identification, then the catalog and
+/// page fixes. A language that isn't a language tag is refused before anything changes.
+fn convert_pdfua(doc: &mut pdfcraft_cos::Document, title: Option<&str>, language: Option<&str>) -> Result<(), EditError> {
+    use a11y::pdfua;
+    let language = language.map(str::trim).filter(|l| !l.is_empty());
+    if let Some(l) = language
+        && !pdfua::is_language_tag(l)
+    {
+        return Err(EditError::Accessibility(pdfua::PdfUaError::Language(l.to_owned()).to_string()));
+    }
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    if let Some(t) = title {
+        // Also gives an XMP packet the document has this title.
+        pdfcraft_organize::set_info(doc, "Title", t)?;
+    }
+    let known = title.map(str::to_owned).or_else(|| pdfcraft_organize::info(doc, "Title"));
+    // The declared part is read by its namespace, whatever prefix the packet gives it.
+    let declared = pdfcraft_preflight::declared(doc);
+    match declared.pdfua {
+        None => {
+            pdfcraft_organize::identify_pdfua(doc, pdfua::PART, known.as_deref())?;
+        }
+        Some(pdfua::PART) if declared.title.is_none() => {
+            if let Some(t) = known {
+                pdfcraft_organize::set_info(doc, "Title", &t)?;
+            }
+        }
+        // Already identified, or as another part, which verification reports and this leaves.
+        Some(_) => {}
+    }
+    pdfua::fix(doc, &pdfua::FixOptions { language: language.map(str::to_owned) }).map_err(|e| EditError::Accessibility(e.to_string()))?;
+    Ok(())
 }
 
 fn run_edit_page_image(doc: &mut pdfcraft_cos::Document, page: usize, index: usize, change: &ImageEdit) -> Result<(), EditError> {
@@ -925,6 +961,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::ConvertPdfA { level } => {
             pdfcraft_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
         }
+        Edit::ConvertPdfUa { title, language } => convert_pdfua(doc, title.as_deref(), language.as_deref())?,
         Edit::RemoveStandardId { standard } => pdfcraft_organize::remove_standard_id(doc, *standard)?,
         Edit::SetDocumentScript { name, script } => pdfcraft_forms::set_document_script(doc, name, script.as_deref())?,
         Edit::AddOcrText { page, words } => {

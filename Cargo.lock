@@ -4665,6 +4665,7 @@ dependencies = [
  "pdfcraft-cos",
  "pdfcraft-fonts",
  "pdfcraft-model",
+ "pdfcraft-preflight",
  "thiserror 2.0.21",
 ]
 

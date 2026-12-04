@@ -32,6 +32,12 @@ impl crate::Document {
         self.editor.as_ref().map(|e| pdfcraft_preflight::verify(&e.cos, level)).unwrap_or_default()
     }
 
+    /// Standards ▸ Verify PDF/UA: the PDF/UA-1 requirements the document doesn't meet, as far as
+    /// they can be decided from it, and what only a person can check.
+    pub fn pdfua_verify(&self) -> crate::a11y::pdfua::Verification {
+        self.editor.as_ref().map(|e| crate::a11y::pdfua::verify(&e.cos)).unwrap_or_default()
+    }
+
     /// The standards the document declares (Standards panel).
     pub fn standards(&self) -> pdfcraft_preflight::Declared {
         self.editor.as_ref().map(|e| pdfcraft_preflight::declared(&e.cos)).unwrap_or_default()

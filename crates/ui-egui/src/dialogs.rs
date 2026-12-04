@@ -413,6 +413,10 @@ fn dialog_body(ui: &mut egui::Ui, app: &mut PdfCraftApp, dialog: Dialog, req: &m
             req.close = crate::standards_ui::body(ui, app, &t);
             return false;
         }
+        Dialog::PdfUa => {
+            req.close = crate::standards_ui::pdfua_body(ui, app, &t);
+            return false;
+        }
         Dialog::ActionWizard => {
             ui.set_width(620.0);
             req.close = crate::actions_ui::body(ui, app, &t);

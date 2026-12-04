@@ -1921,3 +1921,220 @@ fn checker_reports_each_untagged_annotation_without_copying_shared_dictionaries(
     let found = content::page_rule(&doc, Rule::TaggedAnnotations, &pages, &[0], &Default::default(), false);
     assert_eq!(found.len(), 2, "the popup is skipped, each listed text annotation reported");
 }
+
+// PDF/UA-1 (ISO 14289-1).
+
+/// An XMP packet with `props` in its description.
+fn xmp(props: &str) -> String {
+    stream(&format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:id=\"http://www.aiim.org/pdfua/ns/id/\">{props}\
+         </rdf:Description></rdf:RDF></x:xmpmeta>"
+    ))
+}
+
+/// `good()` with its catalog replaced by `catalog` and object 12 a metadata stream holding `props`.
+fn pdfua_doc(catalog: &str, props: &str) -> Document {
+    let mut objs = good();
+    objs[0] = catalog.into();
+    objs.push(xmp(props));
+    pdf(&objs, "/Info 8 0 R")
+}
+
+const UA_CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R /Lang (en-US) /MarkInfo << /Marked true >> /StructTreeRoot 6 0 R \
+    /ViewerPreferences << /DisplayDocTitle true >> /Metadata 12 0 R >>";
+const UA_PROPS: &str = "<id:part>1</id:part><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Quarterly report</rdf:li></rdf:Alt></dc:title>";
+
+fn clauses(v: &pdfua::Verification) -> Vec<(&'static str, pdfua::Fix)> {
+    let mut out: Vec<_> = v.issues.iter().map(|i| (i.clause, i.fix)).collect();
+    out.sort_by_key(|(c, _)| *c);
+    out
+}
+
+#[test]
+fn pdfua_passes_a_tagged_and_identified_document() {
+    // The identification is read by its namespace: the packet binds it to `id:`, not `pdfuaid:`.
+    let v = pdfua::verify(&pdfua_doc(UA_CATALOG, UA_PROPS));
+    assert!(v.passed(), "{:#?}", v.issues);
+    assert_eq!(v.declared, Some(1));
+    // What only a person can judge is listed apart, not passed.
+    assert!(v.manual.contains(&Rule::LogicalReadingOrder) && v.manual.contains(&Rule::ColorContrast), "{:?}", v.manual);
+    // Acrobat's best practices that ISO 14289-1 doesn't ask for aren't run: no summary is fine.
+    let mut objs = good();
+    objs[0] = UA_CATALOG.into();
+    objs[6] = objs[6].replace("/A << /O /Table /Summary (Two columns) >> ", "");
+    objs.push(xmp(UA_PROPS));
+    assert!(pdfua::verify(&pdf(&objs, "/Info 8 0 R")).passed());
+}
+
+#[test]
+fn pdfua_reports_the_identification_and_title_the_metadata_lacks() {
+    use pdfua::Fix::{Auto, Title};
+    // No metadata at all: its identification and title are missing too, and the title can be
+    // written from the document information.
+    let doc = pdf(&good(), "/Info 8 0 R");
+    let v = pdfua::verify(&doc);
+    assert_eq!(clauses(&v), vec![("5", Auto), ("7.1", Auto), ("7.1", Auto)]);
+    assert_eq!(v.declared, None);
+    // A packet without the identification, and no title anywhere: the title must be given.
+    let mut objs = good();
+    objs[0] = UA_CATALOG.into();
+    objs[7] = "<< >>".into();
+    objs.push(xmp("<dc:creator><rdf:Seq><rdf:li>Someone</rdf:li></rdf:Seq></dc:creator>"));
+    let v = pdfua::verify(&pdf(&objs, "/Info 8 0 R"));
+    assert_eq!(clauses(&v), vec![("5", Auto), ("7.1", Title)]);
+    let messages: Vec<&str> = v.issues.iter().map(pdfua::Issue::message).collect();
+    assert!(messages.contains(&"The metadata has no title (dc:title)"), "{messages:?}");
+    // An empty title is no title.
+    let v = pdfua::verify(&pdfua_doc(
+        UA_CATALOG,
+        "<id:part>1</id:part><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\"> </rdf:li></rdf:Alt></dc:title>",
+    ));
+    assert_eq!(clauses(&v), vec![("7.1", Auto)]);
+    // Metadata that is there but can't be read is left to a person: it isn't replaced.
+    let mut objs = good();
+    objs[0] = UA_CATALOG.into();
+    objs.push("<< /Length 4 /Filter /FlateDecode >>\nstream\njunk\nendstream".into());
+    let v = pdfua::verify(&pdf(&objs, "/Info 8 0 R"));
+    assert_eq!(clauses(&v), vec![("5", Auto), ("7.1", pdfua::Fix::Manual), ("7.1", Auto)]);
+    // Another part is reported, not rewritten.
+    let v = pdfua::verify(&pdfua_doc(UA_CATALOG, &UA_PROPS.replace(">1<", ">2<")));
+    assert_eq!(clauses(&v), vec![("5", pdfua::Fix::Manual)]);
+    assert_eq!(v.issues[0].message(), "The metadata identifies the file as PDF/UA-2, not PDF/UA-1");
+    assert_eq!(v.declared, Some(2));
+}
+
+#[test]
+fn pdfua_reports_catalog_and_page_requirements_under_their_clauses() {
+    use pdfua::Fix::{Auto, Language, Manual};
+    let mut objs = good();
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R /Lang (english!) /MarkInfo << /Suspects true >> /StructTreeRoot 6 0 R /Metadata 12 0 R \
+               /AcroForm << /Fields [10 0 R] /NeedsRendering true >> >>"
+        .into();
+    objs[2] = objs[2].replace("/Tabs /S ", "");
+    objs.push(xmp(UA_PROPS));
+    let v = pdfua::verify(&pdf(&objs, "/Info 8 0 R"));
+    assert_eq!(
+        clauses(&v),
+        vec![("6.2", Auto), ("7.1", Auto), ("7.1", Manual), ("7.15", Manual), ("7.18.3", Auto), ("7.2", Language)],
+        "{:#?}",
+        v.issues
+    );
+    let tabs = v.issues.iter().find(|i| i.clause == "7.18.3").unwrap();
+    assert_eq!((tabs.rule, tabs.finding.page), (Some(Rule::TabOrder), Some(0)));
+    let lang = v.issues.iter().find(|i| i.clause == "7.2").unwrap();
+    assert_eq!(lang.message(), "The document language english! isn't a language tag such as en-US");
+}
+
+#[test]
+fn pdfua_takes_the_checkers_required_rules_under_their_clauses() {
+    let mut objs = good();
+    objs[0] = UA_CATALOG.into();
+    // A figure without alternate text, an H3 after the H1, and an untagged field.
+    objs[6] = objs[6].replace("/Alt (A red square) ", "").replace("<< /S /Form /K << /Type /OBJR /Obj 10 0 R >> >> ", "");
+    objs[6] = objs[6].replace("/Heading1 /Pg 3 0 R /K 0 >>", "/Heading1 /Pg 3 0 R /K 0 >> << /S /H3 >>");
+    objs[9] = objs[9].replace(" /StructParent 2", "");
+    objs.push(xmp(UA_PROPS));
+    let v = pdfua::verify(&pdf(&objs, "/Info 8 0 R"));
+    let mut found: Vec<(&str, Option<Rule>)> = v.issues.iter().map(|i| (i.clause, i.rule)).collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![("7.18.4", Some(Rule::TaggedFormFields)), ("7.3", Some(Rule::FiguresAltText)), ("7.4.2", Some(Rule::HeadingNesting))],
+        "{:#?}",
+        v.issues
+    );
+    assert!(v.issues.iter().all(|i| i.fix == pdfua::Fix::Manual));
+}
+
+#[test]
+fn pdfua_fix_sets_what_needs_no_judgement() {
+    let mut objs = good();
+    // MarkInfo as an object of its own: it is changed where it is.
+    objs[0] = "<< /Type /Catalog /Pages 2 0 R /MarkInfo 13 0 R /StructTreeRoot 6 0 R /Metadata 12 0 R >>".into();
+    objs[2] = objs[2].replace("/Tabs /S ", "/Tabs /R ");
+    objs.push(xmp(UA_PROPS));
+    objs.push("<< /Marked false /UserProperties false >>".into());
+    let mut doc = pdf(&objs, "/Info 8 0 R");
+    // A language that isn't a tag changes nothing.
+    let before = pdfua::verify(&doc);
+    assert_eq!(pdfua::fix(&mut doc, &pdfua::FixOptions { language: Some("en_US".into()) }), Err(pdfua::PdfUaError::Language("en_US".into())));
+    assert_eq!(pdfua::verify(&doc), before);
+    assert_eq!(before.fixable(false, false), 3);
+    assert_eq!(before.fixable(false, true), 4);
+
+    let done = pdfua::fix(&mut doc, &pdfua::FixOptions { language: Some(" en-GB ".into()) }).unwrap();
+    assert_eq!(done.len(), 4, "{done:?}");
+    let v = pdfua::verify(&doc);
+    assert!(v.passed(), "{:#?}", v.issues);
+    let catalog = doc.get(doc.root().unwrap()).as_dict().unwrap().clone();
+    assert_eq!(catalog.get(b"Lang").and_then(|l| l.as_string()).map(|s| s.to_text()).as_deref(), Some("en-GB"));
+    assert!(matches!(catalog.get(b"MarkInfo"), Some(Object::Ref(_))));
+    let mark_info = doc.get(pdfcraft_cos::ObjRef::new(13, 0));
+    assert_eq!(mark_info.as_dict().unwrap().get(b"UserProperties"), Some(&Object::Bool(false)), "the rest of MarkInfo stays");
+    // Nothing left to do: a second run changes nothing.
+    assert_eq!(pdfua::fix(&mut doc, &pdfua::FixOptions::default()).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn pdfua_fix_doesnt_mark_an_untagged_document_as_tagged() {
+    let doc_objs = || {
+        let mut objs = good();
+        objs[0] = "<< /Type /Catalog /Pages 2 0 R /Lang (en-US) /Metadata 12 0 R >>".into();
+        objs.push(xmp(UA_PROPS));
+        objs
+    };
+    let mut doc = pdf(&doc_objs(), "/Info 8 0 R");
+    let v = pdfua::verify(&doc);
+    let marked = v.issues.iter().find(|i| i.clause == "6.2").unwrap();
+    assert_eq!(marked.fix, pdfua::Fix::Manual);
+    pdfua::fix(&mut doc, &pdfua::FixOptions::default()).unwrap();
+    let catalog = doc.get(doc.root().unwrap()).as_dict().unwrap().clone();
+    assert!(catalog.get(b"MarkInfo").is_none());
+    assert_eq!(catalog.get(b"ViewerPreferences").and_then(|v| v.as_dict()).and_then(|v| v.get(b"DisplayDocTitle")), Some(&Object::Bool(true)));
+    assert!(pdfua::verify(&doc).issues.iter().any(|i| i.clause == "6.2"));
+}
+
+#[test]
+fn pdfua_header_must_be_pdf_1() {
+    let mut objs = good();
+    objs[0] = UA_CATALOG.into();
+    objs.push(xmp(UA_PROPS));
+    let mut bytes = pdf(&objs, "/Info 8 0 R").bytes().to_vec();
+    bytes[5..8].copy_from_slice(b"2.0");
+    let mut doc = Document::open(Arc::new(bytes)).unwrap();
+    assert_eq!(clauses(&pdfua::verify(&doc)), vec![("6.1", pdfua::Fix::Auto)]);
+    assert_eq!(pdfua::fix(&mut doc, &pdfua::FixOptions::default()).unwrap(), vec!["Rewrote the file header".to_owned()]);
+    assert!(doc.full_save_required());
+    assert!(pdfua::verify(&doc).passed());
+}
+
+#[test]
+fn language_tags_have_the_shape_bcp47_gives_them() {
+    for ok in ["en", "en-US", "zh-Hant-TW", "x-pig-latin", "sgn-BE-FR", "de-1996"] {
+        assert!(pdfua::is_language_tag(ok), "{ok}");
+    }
+    for bad in ["", "en_US", "english!", "-en", "en-", "toolonglang", "en--US", "12", "en-abcdefghi", "fr FR"] {
+        assert!(!pdfua::is_language_tag(bad), "{bad}");
+    }
+}
+
+/// Every sentence PDF/UA says of its own is in its `WORDINGS`, and every one listed there is said,
+/// so an interface can say each in its own language.
+#[test]
+fn pdfua_wordings_are_complete() {
+    let source = include_str!("pdfua.rs");
+    let mut said = Vec::new();
+    for opener in ["Finding::plain(None, \"", "Finding::worded(None, \""] {
+        let mut rest = source;
+        while let Some(at) = rest.find(opener) {
+            rest = &rest[at + opener.len()..];
+            let Some(end) = rest.find('"') else { break };
+            said.push(&rest[..end]);
+        }
+    }
+    let unknown: Vec<_> = said.iter().filter(|s| !pdfua::WORDINGS.contains(s) && !WORDINGS.contains(s)).collect();
+    assert!(unknown.is_empty(), "add these to pdfua::WORDINGS: {unknown:#?}");
+    let unsaid: Vec<_> = pdfua::WORDINGS.iter().filter(|w| !said.contains(w)).collect();
+    assert!(unsaid.is_empty(), "pdfua::WORDINGS lists sentences nothing says: {unsaid:#?}");
+}

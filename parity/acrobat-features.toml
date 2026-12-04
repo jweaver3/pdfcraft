@@ -8136,11 +8136,23 @@ title = "Verify PDF/UA-1 and PDF/UA-2"
 area = "K"
 tier = "P1"
 milestone = "M11"
-status = "planned"
-commands = []
-tools = []
-evidence = []
-notes = ""
+status = "partial"
+commands = ["standards.pdfua"]
+tools = ["pdfua_verify"]
+evidence = ["crates/a11y/src/tests.rs::pdfua_passes_a_tagged_and_identified_document", "crates/a11y/src/tests.rs::pdfua_reports_the_identification_and_title_the_metadata_lacks", "crates/a11y/src/tests.rs::pdfua_reports_catalog_and_page_requirements_under_their_clauses", "crates/a11y/src/tests.rs::pdfua_takes_the_checkers_required_rules_under_their_clauses", "crates/a11y/src/tests.rs::pdfua_header_must_be_pdf_1", "crates/preflight/src/xmp.rs::the_title_is_read_by_namespace_and_prefers_x_default", "crates/automation/tests/it/automation.rs::pdfua_through_tools", "crates/ui-egui/tests/it/compare.rs::pdfua_dialog_verifies_and_saves_as_pdfua"]
+notes = "Standards ▸ PDF/UA ▸ Verify and pdfua_verify: PDF/UA-1 (ISO 14289-1) as far as it can be decided from the file, each issue under its clause with how it can be fixed (automatically, given a title or language, or only by a person). Read directly: the pdfuaid:part identification by namespace (5), a %PDF-1.n header (6.1), MarkInfo Marked (6.2), XMP metadata with a dc:title, DisplayDocTitle and Suspects (7.1), the catalog language's form (7.2), dynamic XFA (7.15). From the Accessibility Checker's rules ISO 14289-1 requires: structure tree and tagged content (7.1), language (7.2), tables and lists (7.2), figure and formula alternate text (7.3, 7.7), heading levels (7.4.2), the accessibility permission (7.16), tagged annotations and field descriptions (7.18.1), tab order (7.18.3), tagged form fields (7.18.4), Unicode mappings (7.21.7); the checker's manual rules are listed as still to check by hand, and its best practices PDF/UA doesn't ask for (table summary, bookmarks) are not run. Not yet: PDF/UA-2, embedded fonts (7.21.4), reference XObjects (7.20), role-map and structure-element checks (7.1), TH Scope (7.5), Note IDs (7.9), optional content names (7.10), embedded-file names (7.11), Link and Annot tags (7.18.1, 7.18.5), a veraPDF comparison. Passing is PdfCraft's checks, not a validator's verdict."
+
+[[feature]]
+id = "optimize.pdfua-convert"
+title = "Save as PDF/UA"
+area = "K"
+tier = "P1"
+milestone = "M11"
+status = "partial"
+commands = ["standards.pdfua"]
+tools = ["pdfua_convert"]
+evidence = ["crates/a11y/src/tests.rs::pdfua_fix_sets_what_needs_no_judgement", "crates/a11y/src/tests.rs::pdfua_fix_doesnt_mark_an_untagged_document_as_tagged", "crates/a11y/src/tests.rs::pdfua_header_must_be_pdf_1", "crates/organize/src/tests.rs::identifying_pdfua_edits_the_packet_in_place", "crates/organize/src/tests.rs::identifying_pdfua_gives_a_file_without_xmp_a_packet", "crates/organize/src/tests.rs::identifying_pdfua_describes_the_schema_in_a_pdfa_packet", "crates/organize/src/tests.rs::identifying_pdfua_refuses_metadata_it_cant_edit_safely", "crates/engine/src/tests.rs::save_as_pdfua_fixes_what_needs_no_judgement_and_saves_it", "crates/engine/src/tests.rs::save_as_pdfua_keeps_a_pdfa_packet_valid", "crates/automation/tests/it/automation.rs::pdfua_through_tools", "crates/ui-egui/tests/it/compare.rs::pdfua_dialog_verifies_and_saves_as_pdfua"]
+notes = "Standards ▸ PDF/UA ▸ Save as PDF/UA (All tools ▸ Apply PDF standards) and pdfua_convert, one undo step: pdfuaid:part 1 written into the XMP packet in place (a file without XMP gets a packet; a PDF/A-1 to -3 packet also gets the extension schema describing pdfuaid, so it keeps passing the PDF/A checks), the title (given, else the document information's) in the document information and dc:title, DisplayDocTitle, MarkInfo Marked on a tagged document only, Tabs /S on pages with annotations, a %PDF-1.n header (a full save at 1.7), and the document language when given (a language tag; anything else is refused before any change). An untagged document must be tagged first (Automatically tag PDF); alternate text, table and list structure, fonts and the rest stay with the person. A file declaring another PDF/UA part is reported, not re-identified. Not yet: PDF/UA-2, embedding fonts, a guided Make Accessible flow."
 
 [[feature]]
 id = "optimize.standards-panel"
