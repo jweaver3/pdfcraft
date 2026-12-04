@@ -324,6 +324,8 @@ fn pdfua_dialog_verifies_and_saves_as_pdfua() {
     assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AutoTagText));
     h.state_mut().pdfua.title = "Read me aloud".into();
     h.state_mut().pdfua.language = "en-US".into();
+    // The dialog grew with the issue list and re-centres over a few frames: click where it settles.
+    still(&mut h, "Save as PDF/UA");
     h.get_by_label("Save as PDF/UA").click();
     h.run_steps(3);
     h.get_by_label("Declared conformance: PDF/UA-1");
@@ -332,6 +334,21 @@ fn pdfua_dialog_verifies_and_saves_as_pdfua() {
     h.get_by_label("PdfCraft's checks found no problems for PDF/UA-1. This is not a validator result.");
     let id = h.state().active_ids().unwrap().1;
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Save as PDF/UA-1"));
+}
+
+/// Run frames until the node labelled `label` stops moving (a resized modal re-centres over a few
+/// frames, and a click aimed at the old place would miss).
+fn still(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    let mut last = h.get_by_label(label).rect();
+    for _ in 0..30 {
+        h.run_steps(1);
+        let now = h.get_by_label(label).rect();
+        if now == last {
+            return;
+        }
+        last = now;
+    }
+    panic!("{label} kept moving");
 }
 
 /// Writes screenshots of Standards ▸ PDF/UA before and after Save as PDF/UA when PDFCRAFT_SHOT is
