@@ -71,7 +71,7 @@ impl<'a> NsScope<'a> {
 
 /// The Dublin Core namespace, home of `dc:title`.
 pub(crate) const DC: &str = "http://purl.org/dc/elements/1.1/";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+pub(crate) const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// The packet's `dc:title`, read by its expanded name: the `x-default` item of its language
 /// alternative, else the first item, else its text; `None` when there is none or it is empty. A

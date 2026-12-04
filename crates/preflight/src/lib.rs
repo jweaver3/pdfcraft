@@ -230,7 +230,9 @@ pub struct Declared {
     /// `pdfaid:part` and `pdfaid:conformance`, e.g. (2, "B").
     pub pdfa: Option<(u8, String)>,
     pub pdfua: Option<u8>,
-    /// Whether the catalog has an XMP metadata stream that can be read.
+    /// Whether the catalog has an XMP metadata stream that can be read: its text declares the RDF
+    /// namespace, as every XMP packet does. A stream that decodes to something else (a damaged
+    /// filter's leftovers) isn't metadata a title or identification could be read from.
     pub metadata: bool,
     /// The metadata's `dc:title` (its `x-default` item, else the first), when not empty.
     pub title: Option<String>,
@@ -298,7 +300,7 @@ pub fn declared(doc: &Document) -> Declared {
         d.pdfa = part.map(|p| (p, conf.to_uppercase()));
         d.pdfua = xmp::identifier(&x, xmp::PDFUA_ID, "part").and_then(|p| p.parse().ok());
         d.title = xmp::title(&x);
-        d.metadata = true;
+        d.metadata = x.contains(xmp::RDF);
     }
     let cat = catalog(doc);
     let list = cat.get(b"OutputIntents").map(|o| doc.resolve(o));
