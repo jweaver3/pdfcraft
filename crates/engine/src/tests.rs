@@ -15819,3 +15819,47 @@ fn save_as_pdfua_keeps_a_pdfa_packet_valid() {
     assert_eq!((declared.pdfa, declared.pdfua), (Some((2, "B".to_owned())), Some(1)));
     assert!(doc.pdfua_verify().passed(), "{:#?}", doc.pdfua_verify().issues);
 }
+
+/// The catalog's XMP packet in the saved file, as text.
+fn saved_xmp(s: &mut Session, id: DocId) -> String {
+    let doc = pdfcraft_cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
+    let catalog = doc.get(doc.root().unwrap()).as_dict().cloned().unwrap();
+    let pdfcraft_cos::Object::Stream(stream) = &*doc.resolve(catalog.get(b"Metadata").unwrap()) else { panic!("no metadata stream") };
+    String::from_utf8(stream.decoded_within(1 << 20).unwrap()).unwrap()
+}
+
+/// Save as PDF/A after Save as PDF/UA keeps the PDF/UA identification and the packet's other
+/// properties, and describes each schema PDF/A doesn't predefine, rather than writing a new packet
+/// from the document information alone.
+#[test]
+fn save_as_pdfa_keeps_a_pdfua_identification() {
+    let level = pdfcraft_preflight::Level::A2b;
+    let (mut s, id) = session_with(1);
+    s.apply(id, Edit::AutoTagText).unwrap();
+    s.apply(id, Edit::ConvertPdfUa { title: Some("Report".into()), language: Some("en".into()) }).unwrap();
+    // A custom property, which Document Properties keeps in the packet as pdfx:Project.
+    s.apply(id, Edit::SetInfo { key: "Project".into(), value: "Apollo".into() }).unwrap();
+    assert!(saved_xmp(&mut s, id).contains("<pdfx:Project>Apollo</pdfx:Project>"));
+    s.apply(id, Edit::ConvertPdfA { level }).unwrap();
+
+    let doc = s.get(id).unwrap();
+    let declared = doc.standards();
+    assert_eq!((declared.pdfa, declared.pdfua), (Some((2, "B".to_owned())), Some(1)), "both claims stay");
+    assert_eq!(declared.title.as_deref(), Some("Report"));
+    let problems: Vec<_> = doc.pdfa_verify(level).into_iter().filter(|i| i.clause.starts_with("6.6")).collect();
+    assert!(problems.is_empty(), "no metadata problem: {problems:#?}");
+    assert!(doc.pdfua_verify().passed(), "{:#?}", doc.pdfua_verify().issues);
+
+    let xmp = saved_xmp(&mut s, id);
+    assert!(xmp.contains("<pdfx:Project>Apollo</pdfx:Project>"), "the custom property stays: {xmp}");
+    for ns in ["http://www.aiim.org/pdfua/ns/id/", "http://ns.adobe.com/pdfx/1.3/"] {
+        assert_eq!(xmp.matches(&format!("<pdfaSchema:namespaceURI>{ns}</pdfaSchema:namespaceURI>")).count(), 1, "{ns} is described once: {xmp}");
+    }
+    // One identification: the old one isn't left beside the new.
+    assert_eq!(xmp.matches("<pdfaid:part>").count(), 1, "{xmp}");
+    assert!(!xmp.contains("pdfaid:part=") && !xmp.contains("<pdfaid:part>1<"), "{xmp}");
+    // Converting again changes nothing the packet says.
+    s.apply(id, Edit::ConvertPdfA { level }).unwrap();
+    assert_eq!(saved_xmp(&mut s, id), xmp);
+    assert_eq!(s.get(id).unwrap().standards().pdfua, Some(1));
+}

@@ -207,6 +207,32 @@ impl Findings {
     }
 }
 
+/// The namespace URIs the extension schema descriptions of the packet `doc` describe.
+pub(crate) fn described_namespaces(doc: &El) -> Vec<String> {
+    fn walk<'a>(el: &'a El, parent: &NsScope<'a>, out: &mut Vec<String>) {
+        let scope = parent.child(el);
+        if scope.is(el, EXTENSION, "schemas") {
+            for (schema, sscope) in items(el, &scope) {
+                let uri = match entry(schema, &sscope, SCHEMA, "namespaceURI") {
+                    Some((e, _)) => e.text().into_owned(),
+                    None => sscope.attr(schema, SCHEMA, "namespaceURI").unwrap_or_default().to_owned(),
+                };
+                let uri = uri.trim();
+                if !uri.is_empty() && !out.iter().any(|u| u == uri) {
+                    out.push(uri.to_owned());
+                }
+            }
+            return;
+        }
+        for child in el.elements() {
+            walk(child, &scope, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(doc, &NsScope::root(), &mut out);
+    out
+}
+
 /// The entries that name something, which an empty value leaves without a name: namespace URIs
 /// and prefixes, property, value type and field names, value type references and the property
 /// category.

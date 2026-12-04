@@ -31,6 +31,7 @@ mod spot;
 mod trailer;
 mod transparency;
 mod xmp;
+mod xmp_edit;
 mod xmp_extension;
 mod xmp_types;
 
@@ -1546,7 +1547,16 @@ pub fn convert(doc: &mut Document, level: Level) -> Result<Report, pdfcraft_cos:
         cat.set(b"OutputIntents".to_vec(), Object::Array(list));
         fixed.push("Added an sRGB output intent".into());
     }
-    let x = xmp::packet(doc, level);
+    // The packet the document has is kept, edited for PDF/A: a new one would lose what else it
+    // says, such as a PDF/UA identification.
+    let (x, notes) = match cat.get(b"Metadata").map(|m| doc.resolve(m)).as_deref() {
+        Some(Object::Stream(s)) => match s.decoded_within(xmp::MAX_XMP_BYTES) {
+            Ok(bytes) => xmp_edit::update(doc, Some(&bytes), level),
+            Err(_) => xmp_edit::replaced(doc, level, "couldn't be decoded"),
+        },
+        _ => xmp_edit::update(doc, None, level),
+    };
+    fixed.extend(notes);
     let mut md = Dict::new();
     md.set(b"Type".to_vec(), Object::name("Metadata"));
     md.set(b"Subtype".to_vec(), Object::name("XML"));

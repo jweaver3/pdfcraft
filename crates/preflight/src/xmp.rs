@@ -111,7 +111,7 @@ pub(crate) fn title(xmp: &str) -> Option<String> {
 
 /// Whether every prefix `el` and what it holds use is declared, so names can be read by their
 /// namespace; [`parsed_identifier`] asks the same as it goes.
-fn prefixes_declared<'a>(el: &'a craft_xml::El, parent: &NsScope<'a>) -> bool {
+pub(crate) fn prefixes_declared<'a>(el: &'a craft_xml::El, parent: &NsScope<'a>) -> bool {
     let scope = parent.child(el);
     let prefix = el.prefix();
     if !prefix.is_empty() && prefix != "xml" && scope.el_ns(el).is_none() {
@@ -126,10 +126,17 @@ pub(crate) fn parse(xmp: &str) -> Option<craft_xml::El> {
     if !xml_limits_ok(xmp) {
         return None;
     }
-    let options = craft_xml::Options { doctype: craft_xml::Doctype::Reject, ..craft_xml::Options::default() }
-        .strict()
-        .with_limits(craft_xml::Limits { max_depth: 1024, max_nodes: 100_000, max_attrs_total: 100_000, ..craft_xml::Limits::DEFAULT });
-    options.parse(xmp.as_bytes()).ok()
+    options().parse(xmp.as_bytes()).ok()
+}
+
+/// How a packet is read: strictly, without a document type, within the depth and node limits.
+pub(crate) fn options() -> craft_xml::Options<'static> {
+    craft_xml::Options { doctype: craft_xml::Doctype::Reject, ..craft_xml::Options::default() }.strict().with_limits(craft_xml::Limits {
+        max_depth: 1024,
+        max_nodes: 100_000,
+        max_attrs_total: 100_000,
+        ..craft_xml::Limits::DEFAULT
+    })
 }
 
 /// [`identifier`] through an XML parser; `Err` when the packet can't be parsed within the limits.
@@ -262,7 +269,7 @@ fn unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -292,49 +299,74 @@ fn info(doc: &Document, key: &str) -> Option<String> {
     i.as_dict()?.get(key.as_bytes()).and_then(|v| doc.resolve(v).as_string().map(|s| s.to_text())).filter(|s| !s.is_empty())
 }
 
-/// The XMP packet for `doc` declaring `level`, from its document information.
-pub fn packet(doc: &Document, level: crate::Level) -> String {
-    let mut props = String::new();
+/// The Adobe PDF schema's namespace.
+const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
+/// The XMP basic schema's namespace.
+const XMP: &str = "http://ns.adobe.com/xap/1.0/";
+
+/// The XMP properties PDF/A pairs with `doc`'s document information (ISO 19005-2 §6.6.3), for
+/// the entries it has: each property's namespace, local name, and element.
+pub(crate) fn info_properties(doc: &Document) -> Vec<(&'static str, &'static str, String)> {
+    let mut props = Vec::new();
     if let Some(t) = info(doc, "Title") {
-        props.push_str(&format!("   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n", esc(&t)));
+        props.push((DC, "title", format!("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>", esc(&t))));
     }
     if let Some(a) = info(doc, "Author") {
-        props.push_str(&format!("   <dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>\n", esc(&a)));
+        props.push((DC, "creator", format!("<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>", esc(&a))));
     }
     if let Some(s) = info(doc, "Subject") {
-        props.push_str(&format!("   <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:description>\n", esc(&s)));
+        props.push((
+            DC,
+            "description",
+            format!("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:description>", esc(&s)),
+        ));
     }
     if let Some(k) = info(doc, "Keywords") {
-        props.push_str(&format!("   <pdf:Keywords>{}</pdf:Keywords>\n", esc(&k)));
+        props.push((PDF, "Keywords", format!("<pdf:Keywords>{}</pdf:Keywords>", esc(&k))));
     }
     if let Some(p) = info(doc, "Producer") {
-        props.push_str(&format!("   <pdf:Producer>{}</pdf:Producer>\n", esc(&p)));
+        props.push((PDF, "Producer", format!("<pdf:Producer>{}</pdf:Producer>", esc(&p))));
     }
     if let Some(c) = info(doc, "Creator") {
-        props.push_str(&format!("   <xmp:CreatorTool>{}</xmp:CreatorTool>\n", esc(&c)));
+        props.push((XMP, "CreatorTool", format!("<xmp:CreatorTool>{}</xmp:CreatorTool>", esc(&c))));
     }
     if let Some(d) = info(doc, "CreationDate").and_then(|d| iso_date(&d)) {
-        props.push_str(&format!("   <xmp:CreateDate>{d}</xmp:CreateDate>\n"));
+        props.push((XMP, "CreateDate", format!("<xmp:CreateDate>{d}</xmp:CreateDate>")));
     }
     if let Some(d) = info(doc, "ModDate").and_then(|d| iso_date(&d)) {
-        props.push_str(&format!("   <xmp:ModifyDate>{d}</xmp:ModifyDate>\n"));
+        props.push((XMP, "ModifyDate", format!("<xmp:ModifyDate>{d}</xmp:ModifyDate>")));
     }
+    props
+}
+
+/// The `rdf:Description` that identifies a packet as `level` and holds `props` (see
+/// [`info_properties`]), describing `about`.
+pub(crate) fn pdfa_description(about: &str, level: crate::Level, props: &[(&str, &str, String)]) -> String {
+    let props: String = props.iter().map(|(_, _, element)| format!("   {element}\n")).collect();
+    format!(
+        "<rdf:Description rdf:about=\"{}\"\n\
+    xmlns:dc=\"{DC}\"\n\
+    xmlns:pdf=\"{PDF}\"\n\
+    xmlns:xmp=\"{XMP}\"\n\
+    xmlns:pdfaid=\"{PDFA_ID}\">\n\
+   <pdfaid:part>{}</pdfaid:part>\n\
+   <pdfaid:conformance>B</pdfaid:conformance>\n\
+{props}  </rdf:Description>\n",
+        esc(about),
+        level.part()
+    )
+}
+
+/// The XMP packet for `doc` declaring `level`, from its document information.
+pub fn packet(doc: &Document, level: crate::Level) -> String {
     format!(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
 <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
- <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-  <rdf:Description rdf:about=\"\"\n\
-    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\
-    xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"\n\
-    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n\
-    xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n\
-   <pdfaid:part>{}</pdfaid:part>\n\
-   <pdfaid:conformance>B</pdfaid:conformance>\n\
-{props}  </rdf:Description>\n\
- </rdf:RDF>\n\
+ <rdf:RDF xmlns:rdf=\"{RDF}\">\n\
+  {} </rdf:RDF>\n\
 </x:xmpmeta>\n\
 <?xpacket end=\"w\"?>",
-        level.part()
+        pdfa_description("", level, &info_properties(doc))
     )
 }
 

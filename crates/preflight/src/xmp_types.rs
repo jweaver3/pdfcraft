@@ -703,6 +703,12 @@ fn named(ty: Ty) -> String {
     }
 }
 
+/// The preferred prefix of the namespace `ns` when it is one of the predefined schemas, which a
+/// packet uses without describing them.
+pub(crate) fn predefined_prefix(ns: &str) -> Option<&'static str> {
+    SCHEMAS.iter().find(|s| s.uri == ns).map(|s| s.prefix)
+}
+
 fn property(ns: &str, name: &str) -> Option<(&'static Schema, Ty)> {
     let schema = SCHEMAS.iter().find(|s| s.uri == ns)?;
     schema.properties.iter().find(|(n, _)| *n == name).map(|(_, t)| (schema, *t))
