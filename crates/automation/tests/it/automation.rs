@@ -10005,7 +10005,7 @@ fn pdfua_through_tools() {
     assert!(issues.iter().any(|i| i["rule"] == "tagged-pdf" && i["fix"] == "manual"), "untagged: {r}");
     assert!(r["manual_check"].as_array().unwrap().iter().any(|m| m == "logical-reading-order"), "{r}");
 
-    let refused = a.call("pdfua_convert", &json!({ "doc": doc, "language": "English" }));
+    let refused = a.call("pdfua_convert", &json!({ "doc": doc, "language": "en_US" }));
     assert!(matches!(&refused, Err(ToolError::Failed(m)) if m.contains("language tag")), "{refused:?}");
     ok(&mut a, "accessibility_autotag_apply", json!({ "doc": doc }));
     let r = ok(&mut a, "pdfua_convert", json!({ "doc": doc, "title": "Read me aloud", "language": "en-US" }));

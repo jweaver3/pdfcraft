@@ -15780,9 +15780,9 @@ fn save_as_pdfua_fixes_what_needs_no_judgement_and_saves_it() {
     assert!(tagged.issues.iter().any(|i| i.fix == Fix::Title) && tagged.issues.iter().any(|i| i.fix == Fix::Language));
 
     // A language that isn't a tag is refused, and nothing is applied.
-    let bad = Edit::ConvertPdfUa { title: Some("Quarterly report".into()), language: Some("English".into()) };
+    let bad = Edit::ConvertPdfUa { title: Some("Quarterly report".into()), language: Some("en_US".into()) };
     assert!(matches!(s.apply(id, bad), Err(EditError::Accessibility(_))));
-    assert_eq!(s.get(id).unwrap().can_undo(), Some("Automatically tag PDF"));
+    assert_eq!(s.get(id).unwrap().can_undo(), Some("Automatically tag text"));
 
     s.apply(id, Edit::ConvertPdfUa { title: Some(" Quarterly report ".into()), language: Some("en-US".into()) }).unwrap();
     let doc = s.get(id).unwrap();
