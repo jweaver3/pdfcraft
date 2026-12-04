@@ -417,6 +417,33 @@ fn the_mode_bar_has_no_read_tab() {
     assert_eq!(h.state().mode, Mode::Read);
 }
 
+/// The menus run straight into the mode tabs: no divider line is drawn between the Help menu
+/// and the All tools tab, only a gap.
+#[test]
+fn no_divider_between_the_menus_and_the_mode_tabs() {
+    let mut h = harness(|app| app.open_bytes("fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    let tab = h.get_by_role_and_label(egui::accesskit::Role::Button, "All tools").rect();
+    let help = h
+        .query_all_by_label("Help")
+        .map(|node| node.rect())
+        .find(|rect| rect.y_range().intersects(tab.y_range()) && rect.max.x <= tab.min.x)
+        .expect("the Help menu title sits before the All tools tab in the mode bar");
+    let gap = egui::Rect::from_x_y_ranges(help.max.x..=tab.min.x, help.y_range().union(tab.y_range()).expand(12.0));
+    fn lines(shape: &egui::Shape, out: &mut Vec<[egui::Pos2; 2]>) {
+        match shape {
+            egui::Shape::LineSegment { points, .. } => out.push(*points),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| lines(shape, out)),
+            _ => {}
+        }
+    }
+    let mut segments = Vec::new();
+    for clipped in &h.output().shapes {
+        lines(&clipped.shape, &mut segments);
+    }
+    let divider = segments.iter().find(|[a, b]| gap.contains(*a) && gap.contains(*b));
+    assert!(divider.is_none(), "a line {divider:?} is drawn between Help {help:?} and All tools {tab:?}");
+}
+
 /// A document that asks to open in Full Screen mode (`/PageMode /FullScreen`) is asked about
 /// first, as in Acrobat: "Not now" leaves the window as it is, "Full Screen" enters it.
 #[test]
