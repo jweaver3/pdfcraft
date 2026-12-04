@@ -1,6 +1,6 @@
 [package]
 name = "pdfcraft-a11y"
-description = "Accessibility: the Accessibility Checker (32 rules), its report and fixes"
+description = "Accessibility: the Accessibility Checker (32 rules), its report and fixes, and PDF/UA-1"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,4 +15,5 @@ pdfcraft-cos = { workspace = true }
 pdfcraft-model = { workspace = true }
 pdfcraft-content = { workspace = true }
 pdfcraft-fonts = { workspace = true }
+pdfcraft-preflight = { workspace = true }
 thiserror.workspace = true

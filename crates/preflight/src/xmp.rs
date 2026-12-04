@@ -69,6 +69,58 @@ impl<'a> NsScope<'a> {
     }
 }
 
+/// The Dublin Core namespace, home of `dc:title`.
+pub(crate) const DC: &str = "http://purl.org/dc/elements/1.1/";
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+/// The packet's `dc:title`, read by its expanded name: the `x-default` item of its language
+/// alternative, else the first item, else its text; `None` when there is none or it is empty. A
+/// packet that can't be parsed within the limits is read by the conventional prefix instead, as
+/// [`identifier`] does.
+pub(crate) fn title(xmp: &str) -> Option<String> {
+    fn walk<'a>(el: &'a craft_xml::El, parent: &NsScope<'a>) -> Option<String> {
+        let scope = parent.child(el);
+        if let Some(v) = scope.attr(el, DC, "title") {
+            return Some(v.trim().to_owned());
+        }
+        if scope.is(el, DC, "title") {
+            // The items of its rdf:Alt (or of a Seq or Bag written there by mistake).
+            let mut items: Vec<(Option<&str>, String)> = Vec::new();
+            for list in el.elements() {
+                let inner = scope.child(list);
+                for li in list.elements().filter(|li| inner.is(li, RDF, "li")) {
+                    items.push((li.attr("xml:lang"), li.text().trim().to_owned()));
+                }
+            }
+            return match items.iter().find(|(lang, _)| *lang == Some("x-default")).or(items.first()) {
+                Some((_, text)) => Some(text.clone()),
+                None => Some(el.text().trim().to_owned()),
+            };
+        }
+        el.elements().find_map(|child| walk(child, &scope))
+    }
+    if xmp.len() > MAX_XMP_BYTES {
+        return None;
+    }
+    let found = match parse(xmp) {
+        Some(root) if prefixes_declared(&root, &NsScope::root()) => walk(&root, &NsScope::root()),
+        _ => value(xmp, "dc:title"),
+    };
+    found.filter(|t| !t.is_empty())
+}
+
+/// Whether every prefix `el` and what it holds use is declared, so names can be read by their
+/// namespace; [`parsed_identifier`] asks the same as it goes.
+fn prefixes_declared<'a>(el: &'a craft_xml::El, parent: &NsScope<'a>) -> bool {
+    let scope = parent.child(el);
+    let prefix = el.prefix();
+    if !prefix.is_empty() && prefix != "xml" && scope.el_ns(el).is_none() {
+        return false;
+    }
+    let attributes = el.attrs.iter().all(|(k, _)| k.split_once(':').is_none_or(|(p, _)| matches!(p, "xml" | "xmlns") || scope.attr_ns(k).is_some()));
+    attributes && el.elements().all(|child| prefixes_declared(child, &scope))
+}
+
 /// `xmp` parsed within the depth, attribute and node limits; `None` when it can't be.
 pub(crate) fn parse(xmp: &str) -> Option<craft_xml::El> {
     if !xml_limits_ok(xmp) {
@@ -299,6 +351,27 @@ mod tests {
         assert_eq!(value(e, "dc:title").as_deref(), Some("A & B"));
         assert_eq!(value(e, "pdfaid:part").as_deref(), Some("3"));
         assert_eq!(value(e, "pdfuaid:part"), None);
+    }
+
+    #[test]
+    fn the_title_is_read_by_namespace_and_prefers_x_default() {
+        let packet = |inner: &str| {
+            format!(
+                r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:t="http://purl.org/dc/elements/1.1/">{inner}</rdf:Description></rdf:RDF>"#
+            )
+        };
+        let alt =
+            packet(r#"<t:title><rdf:Alt><rdf:li xml:lang="fr">Rapport</rdf:li><rdf:li xml:lang="x-default"> Report </rdf:li></rdf:Alt></t:title>"#);
+        assert_eq!(title(&alt).as_deref(), Some("Report"));
+        let first = packet(r#"<t:title><rdf:Alt><rdf:li xml:lang="fr">Rapport</rdf:li></rdf:Alt></t:title>"#);
+        assert_eq!(title(&first).as_deref(), Some("Rapport"));
+        assert_eq!(title(&packet(r#"<t:title><rdf:Alt><rdf:li xml:lang="x-default"> </rdf:li></rdf:Alt></t:title>"#)), None);
+        assert_eq!(title(&packet("<t:creator>Someone</t:creator>")), None);
+        // A `title` in another namespace isn't the document's.
+        let other = packet(r#"<x:title xmlns:x="urn:other">Not it</x:title>"#);
+        assert_eq!(title(&other), None);
+        // Not well-formed: read by the usual prefix.
+        assert_eq!(title(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Kept</rdf:li></rdf:Alt></dc:title>"#).as_deref(), Some("Kept"));
     }
 
     #[test]

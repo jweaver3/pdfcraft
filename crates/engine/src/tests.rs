@@ -15765,3 +15765,57 @@ fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
     assert_eq!(s.convert_to_pdf_inline("notes.txt", &Arc::new(b"hello".to_vec())).unwrap().0, SourceKind::Text);
     assert!(s.as_pdf_inline("scan.jpg", &Arc::new(jpeg_bytes())).unwrap().starts_with(b"%PDF-"));
 }
+
+/// Standards ▸ Save as PDF/UA on a document tagged here: what needs no judgement is fixed in one
+/// undoable step, and the saved file reads back as identified and passing PdfCraft's checks.
+#[test]
+fn save_as_pdfua_fixes_what_needs_no_judgement_and_saves_it() {
+    use crate::a11y::pdfua::{self, Fix};
+    let (mut s, id) = session_with(2);
+    let untagged = s.get(id).unwrap().pdfua_verify();
+    assert!(untagged.issues.iter().any(|i| i.clause == "7.1" && i.fix == Fix::Manual), "{:#?}", untagged.issues);
+    s.apply(id, Edit::AutoTagText).unwrap();
+    let tagged = s.get(id).unwrap().pdfua_verify();
+    assert!(tagged.issues.iter().all(|i| i.fix != Fix::Manual), "only what Save as PDF/UA can fix is left: {:#?}", tagged.issues);
+    assert!(tagged.issues.iter().any(|i| i.fix == Fix::Title) && tagged.issues.iter().any(|i| i.fix == Fix::Language));
+
+    // A language that isn't a tag is refused, and nothing is applied.
+    let bad = Edit::ConvertPdfUa { title: Some("Quarterly report".into()), language: Some("English".into()) };
+    assert!(matches!(s.apply(id, bad), Err(EditError::Accessibility(_))));
+    assert_eq!(s.get(id).unwrap().can_undo(), Some("Automatically tag PDF"));
+
+    s.apply(id, Edit::ConvertPdfUa { title: Some(" Quarterly report ".into()), language: Some("en-US".into()) }).unwrap();
+    let doc = s.get(id).unwrap();
+    assert_eq!(doc.can_undo(), Some("Save as PDF/UA-1"));
+    let after = doc.pdfua_verify();
+    assert!(after.passed(), "{:#?}", after.issues);
+    assert_eq!(after.declared, Some(1));
+    assert_eq!(doc.info_value("Title").as_deref(), Some("Quarterly report"));
+    let declared = doc.standards();
+    assert_eq!((declared.pdfua, declared.title.as_deref()), (Some(1), Some("Quarterly report")));
+
+    let reopened = pdfcraft_cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
+    let saved = pdfua::verify(&reopened);
+    assert!(saved.passed(), "{:#?}", saved.issues);
+
+    // One step back is the tagged document again.
+    s.undo(id).unwrap();
+    assert_eq!(s.get(id).unwrap().pdfua_verify(), tagged);
+}
+
+/// A PDF/A file identified as PDF/UA too keeps passing the PDF/A checks: its packet describes the
+/// PDF/UA schema, and its title in the metadata and the document information agree.
+#[test]
+fn save_as_pdfua_keeps_a_pdfa_packet_valid() {
+    let level = pdfcraft_preflight::Level::A2b;
+    let (mut s, id) = session_with(1);
+    s.apply(id, Edit::AutoTagText).unwrap();
+    s.apply(id, Edit::ConvertPdfA { level }).unwrap();
+    let pdfa = s.get(id).unwrap().pdfa_verify(level);
+    s.apply(id, Edit::ConvertPdfUa { title: Some("Report".into()), language: Some("en".into()) }).unwrap();
+    let doc = s.get(id).unwrap();
+    assert_eq!(doc.pdfa_verify(level), pdfa, "PDF/UA adds no PDF/A problem");
+    let declared = doc.standards();
+    assert_eq!((declared.pdfa, declared.pdfua), (Some((2, "B".to_owned())), Some(1)));
+    assert!(doc.pdfua_verify().passed(), "{:#?}", doc.pdfua_verify().issues);
+}

@@ -107,6 +107,44 @@ impl Automation {
         Ok(with_warnings(self.pdfa_verify(a)?, warnings))
     }
 
+    pub(crate) fn pdfua_verify(&self, a: &Args) -> Result<Value> {
+        use pdfcraft_engine::a11y::pdfua::Fix;
+        let doc = self.doc(a)?;
+        let v = doc.pdfua_verify();
+        let issues: Vec<Value> = v
+            .issues
+            .iter()
+            .map(|i| {
+                let fix = match i.fix {
+                    Fix::Auto => "auto",
+                    Fix::Title => "title",
+                    Fix::Language => "language",
+                    Fix::Manual => "manual",
+                };
+                json!({ "clause": i.clause, "message": i.message(), "page": i.finding.page.map(|p| p + 1), "fix": fix, "rule": i.rule.map(|r| r.id()) })
+            })
+            .collect();
+        let d = doc.standards();
+        Ok(json!({
+            "standard": "PDF/UA-1",
+            "passed": v.passed(),
+            "issues": issues,
+            "manual_check": v.manual.iter().map(|r| r.id()).collect::<Vec<_>>(),
+            "declared": { "pdfua": d.pdfua, "pdfa": d.pdfa.map(|(p, c)| format!("PDF/A-{p}{}", c.to_lowercase())), "title": d.title },
+            "note": "PdfCraft's own checks of what can be decided from the file, not a validator's verdict; manual_check lists what a person must still review.",
+        }))
+    }
+
+    pub(crate) fn pdfua_convert(&mut self, a: &Args) -> Result<Value> {
+        let id = self.doc(a)?.id;
+        let edit = pdfcraft_engine::Edit::ConvertPdfUa {
+            title: a.opt_str("title")?.map(str::to_owned),
+            language: a.opt_str("language")?.map(str::to_owned),
+        };
+        let warnings = self.apply_with_warnings(id, edit)?;
+        Ok(with_warnings(self.pdfua_verify(a)?, warnings))
+    }
+
     pub(crate) fn action_list(&self) -> Result<Value> {
         use pdfcraft_engine::actions::{Step, builtin};
         let step_json = |s: &Step| json!({ "step": s.id(), "arg": s.arg() });

@@ -9989,6 +9989,34 @@ fn pdfa_through_tools() {
     assert!(matches!(a.call("standards_remove_id", &json!({ "doc": doc, "standard": "pdfa" })), Err(ToolError::Failed(_))), "nothing left");
 }
 
+/// Standards ▸ Verify PDF/UA and Save as PDF/UA: an untagged document is told what it needs, a
+/// bad language is refused, and once tagged, Save as PDF/UA leaves nothing PdfCraft's checks find,
+/// in the saved file too.
+#[test]
+fn pdfua_through_tools() {
+    let dir = workdir("pdfua");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "text", "text": "Read me aloud" }))["doc"].as_u64().unwrap();
+    assert!(pdfcraft_automation::tools().iter().any(|t| t.name == "pdfua_verify" && t.read_only));
+    let r = ok(&mut a, "pdfua_verify", json!({ "doc": doc }));
+    assert_eq!((r["standard"].as_str(), r["passed"].as_bool()), (Some("PDF/UA-1"), Some(false)), "{r}");
+    let issues = r["issues"].as_array().unwrap();
+    assert!(issues.iter().any(|i| i["clause"] == "5" && i["fix"] == "auto"), "{r}");
+    assert!(issues.iter().any(|i| i["rule"] == "tagged-pdf" && i["fix"] == "manual"), "untagged: {r}");
+    assert!(r["manual_check"].as_array().unwrap().iter().any(|m| m == "logical-reading-order"), "{r}");
+
+    let refused = a.call("pdfua_convert", &json!({ "doc": doc, "language": "English" }));
+    assert!(matches!(&refused, Err(ToolError::Failed(m)) if m.contains("language tag")), "{refused:?}");
+    ok(&mut a, "accessibility_autotag_apply", json!({ "doc": doc }));
+    let r = ok(&mut a, "pdfua_convert", json!({ "doc": doc, "title": "Read me aloud", "language": "en-US" }));
+    assert_eq!(r["passed"], true, "{r}");
+    assert_eq!((r["declared"]["pdfua"].as_u64(), r["declared"]["title"].as_str()), (Some(1), Some("Read me aloud")), "{r}");
+
+    ok(&mut a, "doc_save", json!({ "doc": doc, "path": "ua.pdf" }));
+    let saved = ok(&mut a, "doc_open", json!({ "path": "ua.pdf" }))["doc"].as_u64().unwrap();
+    assert_eq!(ok(&mut a, "pdfua_verify", json!({ "doc": saved }))["passed"], true);
+}
+
 #[test]
 fn print_readiness_through_tools() {
     let dir = workdir("print-readiness");

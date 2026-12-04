@@ -300,6 +300,40 @@ fn pdfa_dialog_shows_a_declared_pdfua() {
     }
 }
 
+/// Standards ▸ PDF/UA: Verify says what an untagged document needs; once tagged, Save as PDF/UA
+/// with a title and language fixes the rest in one undoable step.
+#[test]
+fn pdfua_dialog_verifies_and_saves_as_pdfua() {
+    let doc = Session::new().create_from_text("t", "Read me aloud").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("aloud.pdf", None, doc.clone()).unwrap();
+        app
+    });
+    h.run_steps(4);
+    assert!(h.state_mut().execute("standards.pdfua"));
+    h.run_steps(2);
+    h.get_by_label("Declared conformance: none");
+    h.get_by_label("Verify").click();
+    h.run_steps(3);
+    h.get_by_label("The metadata doesn't identify the file as PDF/UA-1");
+    h.get_by_label("The document has no tags (structure tree)");
+    assert!(h.query_by_label_contains("Still to check by hand:").is_some(), "what only a person can judge is listed");
+
+    assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AutoTagText));
+    h.state_mut().pdfua.title = "Read me aloud".into();
+    h.state_mut().pdfua.language = "en-US".into();
+    h.get_by_label("Save as PDF/UA").click();
+    h.run_steps(3);
+    h.get_by_label("Declared conformance: PDF/UA-1");
+    let result = h.state().pdfua.result.clone().unwrap();
+    assert!(result.passed(), "{:#?}", result.issues);
+    h.get_by_label("PdfCraft's checks found no problems for PDF/UA-1. This is not a validator result.");
+    let id = h.state().active_ids().unwrap().1;
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Save as PDF/UA-1"));
+}
+
 #[test]
 fn export_to_word_html_and_rtf() {
     let doc = Session::new().create_from_text("t", "Exported words").unwrap().to_vec();

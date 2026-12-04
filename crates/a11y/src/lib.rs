@@ -4,7 +4,8 @@
 //! Alternate Text, Tables, Lists, Headings) and returns, per rule, Passed, Failed, Needs manual
 //! check or Skipped, with the elements or pages at fault. [`report_html`] writes the
 //! accessibility report. Rules read the document only; the fixes that need edits (language,
-//! title, tab order) are applied by the engine.
+//! title, tab order) are applied by the engine. [`pdfua`] checks the document against PDF/UA-1
+//! (ISO 14289-1) and makes the fixes it needs that call for no judgement.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -19,6 +20,7 @@ mod autotag_roles;
 mod content;
 mod headings;
 mod layout_table;
+pub mod pdfua;
 mod report;
 mod structure;
 mod tags;

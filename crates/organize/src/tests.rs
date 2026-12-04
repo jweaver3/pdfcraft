@@ -1549,6 +1549,86 @@ fn removing_the_pdfa_identification_removes_its_xmp_properties_in_either_form() 
     assert_eq!(x.intents.len(), 1, "the output intent stays");
 }
 
+/// The catalog's XMP packet, as text.
+fn packet_of(doc: &Document) -> String {
+    pdfx_of(doc).xmp.unwrap()
+}
+
+#[test]
+fn identifying_pdfua_edits_the_packet_in_place() {
+    let xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+               rdf:about=\"uuid:1\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"><pdf:Producer>Writer</pdf:Producer></rdf:Description>\
+               </rdf:RDF></x:xmpmeta>";
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "/Title (Report)", Some(xmp));
+    let done = identify_pdfua(&mut doc, 1, Some(" Report ")).unwrap();
+    assert_eq!(done.len(), 2, "{done:?}");
+    let packet = packet_of(&full_roundtrip(&doc));
+    assert!(packet.contains("<pdf:Producer>Writer</pdf:Producer>"), "the rest of the packet stays: {packet}");
+    assert!(packet.contains("<pdfuaid:part>1</pdfuaid:part>") && packet.contains("xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\""), "{packet}");
+    assert!(packet.contains("<rdf:li xml:lang=\"x-default\">Report</rdf:li>"), "{packet}");
+    assert!(packet.contains("rdf:about=\"uuid:1\" xmlns:pdfuaid"), "every description describes the same resource: {packet}");
+    // Not PDF/A: no extension schema.
+    assert!(!packet.contains("pdfaExtension"), "{packet}");
+    // A second time there is nothing to do, and a title already there isn't replaced.
+    assert_eq!(identify_pdfua(&mut doc, 1, Some("Other")).unwrap(), Vec::<String>::new());
+    assert!(!packet_of(&doc).contains("Other"));
+}
+
+#[test]
+fn identifying_pdfua_gives_a_file_without_xmp_a_packet() {
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "/Title (Card)", None);
+    identify_pdfua(&mut doc, 1, Some("Card & co")).unwrap();
+    let packet = packet_of(&full_roundtrip(&doc));
+    assert!(packet.contains("<pdfuaid:part>1</pdfuaid:part>"), "{packet}");
+    assert!(packet.contains(">Card &amp; co</rdf:li>"), "{packet}");
+    // Without a title, the packet has none.
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "", None);
+    identify_pdfua(&mut doc, 1, None).unwrap();
+    assert!(!packet_of(&doc).contains("dc:title"));
+}
+
+#[test]
+fn identifying_pdfua_describes_the_schema_in_a_pdfa_packet() {
+    let pdfa = |extension: &str| {
+        format!(
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+             <rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"><pdfaid:part>2</pdfaid:part>\
+             <pdfaid:conformance>B</pdfaid:conformance></rdf:Description>{extension}</rdf:RDF></x:xmpmeta>"
+        )
+    };
+    // No extension schemas yet: a description of their own.
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "/Title (Report)", Some(&pdfa("")));
+    let done = identify_pdfua(&mut doc, 1, Some("Report")).unwrap();
+    assert!(done.iter().any(|d| d.contains("schema")), "{done:?}");
+    let packet = packet_of(&doc);
+    assert_eq!(packet.matches("<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>").count(), 1, "{packet}");
+    assert_eq!(packet.matches("<pdfaExtension:schemas>").count(), 1);
+    // Already listed: added to the list, never a second list.
+    let other = "<rdf:Description rdf:about=\"\" xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" \
+                 xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"><pdfaExtension:schemas><rdf:Bag>\
+                 <rdf:li rdf:parseType=\"Resource\"><pdfaSchema:namespaceURI>urn:other</pdfaSchema:namespaceURI></rdf:li>\
+                 </rdf:Bag></pdfaExtension:schemas></rdf:Description>";
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "/Title (Report)", Some(&pdfa(other)));
+    identify_pdfua(&mut doc, 1, Some("Report")).unwrap();
+    let packet = packet_of(&doc);
+    assert_eq!(packet.matches("<pdfaExtension:schemas>").count(), 1, "{packet}");
+    let ours = packet.find("http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>").unwrap();
+    assert!(packet.find("urn:other").unwrap() < ours && ours < packet.find("</rdf:Bag>").unwrap(), "{packet}");
+    // Once described, it isn't described again.
+    assert_eq!(identify_pdfua(&mut doc, 1, None).unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn identifying_pdfua_refuses_metadata_it_cant_edit_safely() {
+    let taken = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+                 <rdf:Description rdf:about=\"\" xmlns:pdfuaid=\"urn:not-pdfua\"><pdfuaid:part>9</pdfuaid:part></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "", Some(taken));
+    assert!(matches!(identify_pdfua(&mut doc, 1, None), Err(OrganizeError::Invalid(_))));
+    assert_eq!(packet_of(&doc), taken, "nothing changed");
+    let mut doc = doc_print("sRGB IEC61966-2.1", "icc", "", Some("<x:xmpmeta/>"));
+    assert!(identify_pdfua(&mut doc, 1, None).is_err(), "no rdf:RDF to add to");
+}
+
 #[test]
 fn duplicate_pages_become_independent_copies() {
     let out = full_roundtrip(&extract_pages(&doc_b(), &[0, 0]).unwrap());

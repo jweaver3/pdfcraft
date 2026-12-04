@@ -468,6 +468,14 @@ pub enum Edit {
     ConvertPdfA {
         level: pdfcraft_preflight::Level,
     },
+    /// Standards ▸ Save as PDF/UA: fix what can be fixed for PDF/UA-1 without judgement (the XMP
+    /// identification and title, the title bar, MarkInfo on a tagged document, the pages' tab
+    /// order, the file header), with `title` and `language` when given (otherwise the title in
+    /// the document information is used, and the language is left as it is).
+    ConvertPdfUa {
+        title: Option<String>,
+        language: Option<String>,
+    },
     /// Remove what identifies the document as meeting `standard` (PDF/A or PDF/X).
     RemoveStandardId {
         standard: Standard,
