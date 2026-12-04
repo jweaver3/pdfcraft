@@ -334,6 +334,39 @@ fn pdfua_dialog_verifies_and_saves_as_pdfua() {
     assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Save as PDF/UA-1"));
 }
 
+/// Writes screenshots of Standards ▸ PDF/UA before and after Save as PDF/UA when PDFCRAFT_SHOT is
+/// set (for review): `<PDFCRAFT_SHOT>-before.png` and `<PDFCRAFT_SHOT>-after.png`.
+#[test]
+fn pdfua_dialog_screenshots() {
+    let Ok(out) = std::env::var("PDFCRAFT_SHOT") else { return };
+    let _gpu = crate::gpu();
+    let doc = Session::new().create_from_text("t", "Quarterly report\n\nSales rose in every region this quarter.").unwrap().to_vec();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.open_bytes("report.pdf", None, doc.clone()).unwrap();
+        app
+    });
+    let settle = |h: &mut Harness<'_, PdfCraftApp>| {
+        for _ in 0..20 {
+            h.run_steps(2);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    settle(&mut h);
+    assert!(h.state_mut().execute("standards.pdfua"));
+    h.run_steps(2);
+    h.get_by_label("Verify").click();
+    settle(&mut h);
+    h.render().unwrap().save(format!("{out}-before.png")).unwrap();
+    assert!(h.state_mut().apply_edit(pdfcraft_engine::Edit::AutoTagText));
+    h.state_mut().pdfua.title = "Quarterly report".into();
+    h.state_mut().pdfua.language = "en-US".into();
+    h.get_by_label("Save as PDF/UA").click();
+    settle(&mut h);
+    h.render().unwrap().save(format!("{out}-after.png")).unwrap();
+}
+
 #[test]
 fn export_to_word_html_and_rtf() {
     let doc = Session::new().create_from_text("t", "Exported words").unwrap().to_vec();
