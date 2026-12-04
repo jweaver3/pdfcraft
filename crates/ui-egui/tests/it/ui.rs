@@ -421,7 +421,7 @@ fn the_mode_bar_has_no_read_tab() {
 /// and the All tools tab, only a gap.
 #[test]
 fn no_divider_between_the_menus_and_the_mode_tabs() {
-    let mut h = harness(|app| app.open_bytes("fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    let h = harness(|app| app.open_bytes("fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     let tab = h.get_by_role_and_label(egui::accesskit::Role::Button, "All tools").rect();
     let help = h
         .query_all_by_label("Help")

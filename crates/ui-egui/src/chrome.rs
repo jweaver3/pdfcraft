@@ -719,9 +719,8 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 // The menus, unless the native macOS menu bar has them or the document hides them.
                 if app.native_menu.is_none() && !hidden.menubar {
                     app.menu_bar_ui(ui);
-                    ui.add_space(6.0);
-                    ui.painter().vline(ui.cursor().left(), ui.max_rect().y_range().shrink(12.0), Stroke::new(1.0, t.divider));
-                    ui.add_space(10.0);
+                    // A gap, not a divider: the menus run straight into the mode tabs.
+                    ui.add_space(16.0);
                 }
                 if hidden.toolbar {
                     return;
